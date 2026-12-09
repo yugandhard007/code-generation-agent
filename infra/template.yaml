@@ -1,0 +1,104 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Self-verifying code-generation agent (API Gateway HTTP API -> Lambda -> Bedrock, results in S3)
+
+Parameters:
+  ModelId:
+    Type: String
+    Default: us.anthropic.claude-haiku-4-5-20251001-v1:0
+    Description: Bedrock model or inference-profile id
+  MaxRounds:
+    Type: Number
+    Default: 2
+    MinValue: 1
+    MaxValue: 3
+    Description: Max generate/test/repair rounds per request (API Gateway waits at most 30 s)
+  ThrottleRate:
+    Type: Number
+    Default: 2
+    Description: Steady-state requests per second for the whole API
+  ThrottleBurst:
+    Type: Number
+    Default: 5
+
+Globals:
+  Function:
+    Runtime: python3.13
+    Architectures: [arm64]
+    MemorySize: 1024
+    Timeout: 60
+    Tracing: Active
+
+Resources:
+  OutputBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-generated-code
+            Status: Enabled
+            ExpirationInDays: 30
+
+  Api:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: dev
+      Auth:
+        DefaultAuthorizer: AWS_IAM   # callers sign requests with SigV4 (see scripts/call_api.py)
+      DefaultRouteSettings:
+        ThrottlingRateLimit: !Ref ThrottleRate
+        ThrottlingBurstLimit: !Ref ThrottleBurst
+
+  CodeGenFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-codegen
+      CodeUri: ../src/
+      Handler: codegen_agent.handler.lambda_handler
+      ReservedConcurrentExecutions: 5   # hard ceiling on Bedrock spend
+      Environment:
+        Variables:
+          LLM_PROVIDER: bedrock
+          MODEL_ID: !Ref ModelId
+          BEDROCK_REGION: !Ref AWS::Region
+          OUTPUT_BUCKET: !Ref OutputBucket
+          MAX_ROUNDS_LIMIT: !Ref MaxRounds
+      Policies:
+        - Statement:
+            - Sid: InvokeClaude
+              Effect: Allow
+              Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
+              Resource:
+                - !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/anthropic.*
+                - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*
+            - Sid: WriteResults
+              Effect: Allow
+              Action: [s3:PutObject]
+              Resource: !Sub ${OutputBucket.Arn}/code-output/*
+      Events:
+        Generate:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Method: POST
+            Path: /generate
+
+  FunctionLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${CodeGenFunction}
+      RetentionInDays: 14
+
+Outputs:
+  ApiUrl:
+    Value: !Sub https://${Api}.execute-api.${AWS::Region}.amazonaws.com/dev/generate
+  OutputBucketName:
+    Value: !Ref OutputBucket
