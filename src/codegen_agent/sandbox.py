@@ -14,7 +14,6 @@ For untrusted input in production, run this step in a container without network
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -26,7 +25,24 @@ from pathlib import Path
 # file, and prints one JSON line with the results. No pytest needed, so the
 # Lambda package stays dependency-free.
 _RUNNER = r'''
-import json, sys, traceback, types, importlib.util
+import json, sys, traceback, importlib.util
+
+def apply_limits(cpu_s, mem_mb):
+    # Each limit is best effort: macOS, for example, refuses RLIMIT_AS.
+    try:
+        import resource
+    except ImportError:  # Windows
+        return
+    for name, value in (("RLIMIT_CPU", cpu_s), ("RLIMIT_AS", mem_mb * 2**20), ("RLIMIT_FSIZE", 10 * 2**20)):
+        limit = getattr(resource, name, None)
+        if limit is None:
+            continue
+        try:
+            resource.setrlimit(limit, (value, value))
+        except (ValueError, OSError):
+            pass
+
+apply_limits(int(sys.argv[1]), int(sys.argv[2]))
 
 def load(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
@@ -96,29 +112,20 @@ class TestReport:
         }
 
 
-def _limits(cpu_s: int, mem_mb: int):  # pragma: no cover - runs in the child
-    import resource
-
-    resource.setrlimit(resource.RLIMIT_CPU, (cpu_s, cpu_s))
-    resource.setrlimit(resource.RLIMIT_AS, (mem_mb * 2**20, mem_mb * 2**20))
-    resource.setrlimit(resource.RLIMIT_FSIZE, (10 * 2**20, 10 * 2**20))
-
-
 def run_python_tests(code: str, tests: str, timeout_s: float = 10.0, mem_mb: int = 512) -> TestReport:
     with tempfile.TemporaryDirectory(prefix="codegen-") as tmp:
         root = Path(tmp)
         (root / "solution.py").write_text(code, encoding="utf-8")
         (root / "test_solution.py").write_text(tests, encoding="utf-8")
         (root / "_runner.py").write_text(_RUNNER, encoding="utf-8")
-        preexec = None
-        if os.name == "posix":
-            cpu = max(1, int(timeout_s))
-            preexec = lambda: _limits(cpu, mem_mb)  # noqa: E731
+        # Limits are set by the child itself (no preexec_fn: it is unsafe with
+        # threads and failed outright on macOS when a limit was refused).
+        cpu = max(1, int(timeout_s))
         try:
             proc = subprocess.run(
-                [sys.executable, "-I", "_runner.py"],
+                [sys.executable, "-I", "_runner.py", str(cpu), str(mem_mb)],
                 cwd=root, env={"PATH": "/usr/bin:/bin"}, capture_output=True, text=True,
-                timeout=timeout_s, preexec_fn=preexec,
+                timeout=timeout_s,
             )
         except subprocess.TimeoutExpired:
             return TestReport(timed_out=True)

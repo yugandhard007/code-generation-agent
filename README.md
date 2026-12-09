@@ -4,7 +4,7 @@
 
 Send a request like *"parse durations such as 1h30m into seconds, reject repeated units"* to an API. Claude on Amazon Bedrock writes the code, a second call writes tests from the spec alone, the code runs against those tests in a locked-down subprocess, and failures go back to the model for repair. You get the code, the tests, a pass/fail report, and a copy of everything in S3.
 
-![Python](https://img.shields.io/badge/python-3.11%2B-blue) ![AWS](https://img.shields.io/badge/AWS-Lambda%20%7C%20API%20Gateway%20%7C%20Bedrock%20%7C%20S3-orange) ![Tests](https://img.shields.io/badge/tests-56%20passing-brightgreen) ![License](https://img.shields.io/badge/license-MIT-lightgrey)
+![Python](https://img.shields.io/badge/python-3.11%2B-blue) ![AWS](https://img.shields.io/badge/AWS-Lambda%20%7C%20API%20Gateway%20%7C%20Bedrock%20%7C%20S3-orange) ![Tests](https://img.shields.io/badge/tests-59%20passing-brightgreen) ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
 ---
 
@@ -45,7 +45,7 @@ Benchmark: 23 tasks in [`evals/tasks.py`](evals/tasks.py) (parsers, data structu
 | `agent` | Full loop: code, tests, sandbox, up to 3 repair rounds |
 
 <!-- RESULTS:START -->
-_Run `make eval` to fill this table (see "Run the benchmark" below)._
+_Run `make eval` to fill this table (see "Run the benchmark" below). It runs on the Claude API by default; the deployed service uses Bedrock._
 <!-- RESULTS:END -->
 
 ## Quick start (local)
@@ -55,7 +55,7 @@ git clone https://github.com/yugandhard007/code-generation-agent.git
 cd code-generation-agent
 python -m venv .venv && source .venv/bin/activate
 make install          # pip install -e ".[dev]"
-make test             # 56 offline tests, no API calls
+make test             # 59 offline tests, no API calls
 
 # Bedrock (uses your AWS credentials, region us-west-2 by default)
 codegen "write roman_to_int(s); accept lowercase; raise ValueError on bad input"
@@ -111,14 +111,17 @@ Bad input gets a `400` with a message, model failures a `502`. The old `{"key": 
 
 ## Run the benchmark
 
+The benchmark runs on the Claude API by default, so no AWS account is needed. Bedrock is an option.
+
 ```bash
-make eval-offline                       # harness check with reference answers, free
-make eval                               # Bedrock, Claude Haiku 4.5 by default
-MODEL_ID=<another model id> make eval   # compare models
-python -m evals.run_eval --provider anthropic --model claude-opus-5-5
+make eval-offline                        # harness check with reference answers, free
+ant auth login                           # or: export ANTHROPIC_API_KEY=...
+make eval                                # Claude API, claude-opus-5-5 by default
+MODEL_ID=claude-sonnet-5-5 make eval     # compare models
+make eval-bedrock                        # Amazon Bedrock, Claude Haiku 4.5 by default
 ```
 
-Each run writes `evals/results/<model>-<time>.{json,md}`: pass rate per mode, average LLM calls, p50/p90 latency, token counts, estimated cost per task, and how often the agent's own "verified" label agreed with the hidden tests.
+Each run writes `evals/results/<model>-<time>.{json,md}`: pass rate per mode, average LLM calls, p50/p90 latency, token counts, estimated cost per task, and how often the agent's own "verified" label agreed with the hidden tests. `--update-readme` copies the table into this README. If any run hits an API or sandbox error, nothing is written, so a broken environment never shows up as a 0% score.
 
 ## What changed from the baseline
 
@@ -132,7 +135,7 @@ This started from a minimal tutorial Lambda (API Gateway to Lambda to Bedrock, s
 | Security | Public URL, broad role | IAM auth, throttling, reserved concurrency, least-privilege role, credentials stripped from the sandbox, private encrypted bucket |
 | Errors | Crashed with a 502 on bad JSON or a missing field | Validation with clear `400`s, `502` on model failure, code still returned if S3 fails |
 | Models | One hard-coded Bedrock model | Any Bedrock Converse model or the Claude API, set by env var |
-| Proof | One manual curl | 56 unit tests, CI, a 23-task benchmark with verified hidden tests |
+| Proof | One manual curl | 59 unit tests, CI, a 23-task benchmark with verified hidden tests |
 | Infra | Clicked together in the console | One SAM template |
 
 ## Project layout

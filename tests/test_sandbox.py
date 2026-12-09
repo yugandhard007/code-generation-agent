@@ -42,3 +42,22 @@ def test_no_tests_found_is_not_ok():
 def test_check_syntax():
     assert check_syntax(GOOD) is None
     assert "SyntaxError" in check_syntax("def f(:\n")
+
+
+def test_memory_limit_applies_on_linux():
+    import sys
+
+    import pytest
+
+    if not sys.platform.startswith("linux"):
+        pytest.skip("RLIMIT_AS is only enforced on Linux")
+    code = "def add(a, b):\n    x = bytearray(2 * 1024**3)\n    return a + b\n"
+    assert not run_python_tests(code, TESTS, mem_mb=256).ok
+
+
+def test_runs_from_threads():
+    # the eval runs the sandbox from a thread pool; this used preexec_fn before
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(4) as pool:
+        assert all(r.ok for r in pool.map(lambda _: run_python_tests(GOOD, TESTS), range(8)))

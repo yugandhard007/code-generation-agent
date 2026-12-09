@@ -72,8 +72,8 @@ def run_one(llm, task: dict, mode: str, rounds: int) -> dict:
         hidden = run_python_tests(code, task["hidden_tests"], timeout_s=20)
         row |= {"passed": hidden.ok, "hidden_passed": hidden.passed, "hidden_total": hidden.collected,
                 "hidden_summary": None if hidden.ok else hidden.summary(600)}
-    except Exception as exc:
-        row |= {"passed": False, "error": f"{type(exc).__name__}: {exc}"}
+    except Exception as exc:  # API or sandbox failure: not a model failure, must not be scored
+        row |= {"passed": False, "harness_error": True, "error": f"{type(exc).__name__}: {exc}"}
     row["latency_s"] = round(time.perf_counter() - start, 2)
     return row
 
@@ -166,6 +166,14 @@ def main(argv=None) -> int:
         rows = list(pool.map(lambda job: run_one(llm, job[0], job[1], args.rounds), jobs))
     for r in rows:
         print(f"  {r['mode']:8} {r['id']:16} {'PASS' if r['passed'] else 'FAIL'}  {r['latency_s']}s")
+
+    broken = [r for r in rows if r.get("harness_error")]
+    if broken:
+        print(f"\n{len(broken)}/{len(rows)} runs hit an API or sandbox error, so the scores would be meaningless.")
+        for r in broken[:5]:
+            print(f"  {r['mode']} {r['id']}: {r['error']}")
+        print("Nothing was written. Fix the error and run again.")
+        return 2
 
     summary = summarise(rows, llm.model_id)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
