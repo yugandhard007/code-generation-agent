@@ -2,6 +2,10 @@
 
 **A serverless agent on AWS that writes code, writes its own unit tests, runs them in a sandbox and repairs the code until the tests pass.**
 
+**Demo** (live run: two one-line specs turned into code that passed its own tests; recorded with Claude): [full video with captions](assets/demo.mp4)
+
+![Demo](assets/demo.gif)
+
 Send a request like *"parse durations such as 1h30m into seconds, reject repeated units"* to an API. Claude on Amazon Bedrock writes the code, a second call writes tests from the spec alone, the code runs against those tests in a locked-down subprocess, and failures go back to the model for repair. You get the code, the tests, a pass/fail report, and a copy of everything in S3.
 
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue) ![AWS](https://img.shields.io/badge/AWS-Lambda%20%7C%20API%20Gateway%20%7C%20Bedrock%20%7C%20S3-orange) ![Tests](https://img.shields.io/badge/tests-59%20passing-brightgreen) ![License](https://img.shields.io/badge/license-MIT-lightgrey)
